@@ -125,6 +125,21 @@
       <div id="list"></div>
     </div>
 
+    <div class="card">
+      <strong>Exportar base de datos</strong>
+      <p class="meta">Descarga todos los movimientos. Dejá las fechas vacías para exportar todo, o elegí un rango.</p>
+      <div class="row">
+        <input id="x-from" type="date" title="Desde">
+        <input id="x-to" type="date" title="Hasta">
+      </div>
+      <select id="x-format">
+        <option value="xlsx">Excel (.xlsx) con hoja de resumen</option>
+        <option value="csv">CSV (.csv)</option>
+      </select>
+      <button id="btn-export">Exportar</button>
+      <p id="x-msg" class="err"></p>
+    </div>
+
     <button id="btn-logout" class="ghost">Salir</button>
   </section>
 </main>
@@ -222,9 +237,23 @@ async function showApp(user) {
 
 const nameOf = id => (members.find(m => m.user_id === id) || { name:"?" }).name;
 
+async function fetchAll(from, to) {
+  const out = [];
+  for (let i = 0; ; i += 1000) {
+    let q = sb.from("expenses").select("*");
+    if (from) q = q.gte("date", from);
+    if (to) q = q.lte("date", to);
+    const { data, error } = await q.order("date").order("id").range(i, i + 999);
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < 1000) break;
+  }
+  return out;
+}
+
 async function load() {
-  const { data, error } = await sb.from("expenses").select("*");
-  if (error) { $("form-msg").textContent = error.message; return; }
+  let data;
+  try { data = await fetchAll(); } catch (e) { $("form-msg").textContent = e.message; return; }
   expenses = data.map(e => ({ ...e, amount: Number(e.amount), currency: e.currency || "ARS" }));
   render();
   refreshImportPreview();
@@ -422,6 +451,49 @@ $("btn-import").onclick = async () => {
   parsedRows = []; pending = []; $("file").value = "";
   await load();
   $("import-preview").textContent = `Se importaron ${n} movimientos ✔`;
+};
+
+// ---------- Exportar ----------
+$("btn-export").onclick = async () => {
+  const msg = $("x-msg"); msg.textContent = "";
+  const from = $("x-from").value, to = $("x-to").value;
+  if (from && to && from > to) { msg.textContent = "La fecha «desde» es posterior a «hasta»."; return; }
+  try {
+    const data = await fetchAll(from, to);
+    if (!data.length) { msg.textContent = "No hay movimientos en ese rango."; return; }
+    const rows = data.map(e => ({
+      fecha: e.date, descripcion: e.description, monto: Number(e.amount), moneda: e.currency || "ARS",
+      tipo: KIND_TAG[e.kind], "pagó": nameOf(e.paid_by), "cargado por": nameOf(e.created_by)
+    }));
+    const name = `gastos-familia_${from || "inicio"}_${to || today()}`;
+    const ws = XLSX.utils.json_to_sheet(rows);
+    if ($("x-format").value === "csv") {
+      const blob = new Blob(["\ufeff" + XLSX.utils.sheet_to_csv(ws)], { type: "text/csv;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = name + ".csv"; a.click();
+      URL.revokeObjectURL(a.href);
+    } else {
+      // Resumen por moneda: total gastado y saldo desde tu punto de vista
+      const sum = {};
+      for (const e of data) {
+        const cur = e.currency || "ARS", amt = Number(e.amount);
+        const o = sum[cur] = sum[cur] || { gastado: 0, saldo: 0 };
+        if (e.kind !== "settlement") o.gastado += amt;
+        const owed = e.kind === "shared" ? amt / 2 : amt;
+        o.saldo += e.paid_by === me ? owed : -owed;
+      }
+      const resumen = Object.entries(sum).map(([cur, o]) => ({
+        moneda: cur, "total gastado": Math.round(o.gastado * 100) / 100,
+        "saldo a tu favor (negativo = debés)": Math.round(o.saldo * 100) / 100
+      }));
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "Movimientos");
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(resumen), "Resumen");
+      XLSX.writeFile(wb, name + ".xlsx");
+    }
+    msg.textContent = ""; 
+    msg.style.color = "inherit"; msg.textContent = `Exportados ${rows.length} movimientos ✔`;
+  } catch (e) { msg.style.color = ""; msg.textContent = "Error: " + (e.message || e); }
 };
 
 // ---------- Auth ----------
