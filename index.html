@@ -80,7 +80,7 @@
       <strong>Nuevo movimiento</strong>
       <input id="desc" placeholder="Concepto (ej: supermercado)">
       <div class="row">
-        <input id="amount" type="number" inputmode="decimal" step="0.01" min="0" placeholder="Monto">
+        <input id="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="Monto (ej: 1500,50)">
         <select id="currency"></select>
       </div>
       <div class="row">
@@ -152,7 +152,7 @@
   <strong>Editar movimiento</strong>
   <input id="e-desc" placeholder="Concepto">
   <div class="row">
-    <input id="e-amount" type="number" inputmode="decimal" step="0.01" min="0">
+    <input id="e-amount" type="text" inputmode="decimal" autocomplete="off" placeholder="Monto">
     <select id="e-currency"></select>
   </div>
   <div class="row">
@@ -337,7 +337,7 @@ async function addExpense(kind, description, amount, date, currency) {
   $("desc").value = ""; $("amount").value = "";
   await load();
 }
-$("btn-add").onclick = () => addExpense($("kind").value, $("desc").value.trim(), parseFloat($("amount").value), $("date").value, $("currency").value);
+$("btn-add").onclick = () => addExpense($("kind").value, $("desc").value.trim(), parseAmount($("amount").value), $("date").value, $("currency").value);
 
 // ---------- Editar / borrar ----------
 $("list").onclick = async ev => {
@@ -351,14 +351,14 @@ $("list").onclick = async ev => {
   } else if (t.dataset.edit) {
     const e = expenses.find(x => x.id === t.dataset.edit); if (!e) return;
     editingId = e.id;
-    $("e-desc").value = e.description; $("e-amount").value = e.amount; $("e-currency").value = e.currency;
+    $("e-desc").value = e.description; $("e-amount").value = String(e.amount).replace(".", ","); $("e-currency").value = e.currency;
     $("e-date").value = e.date; $("e-kind").value = e.kind; $("e-msg").textContent = "";
     $("dlg").showModal();
   }
 };
 $("e-cancel").onclick = () => $("dlg").close();
 $("e-save").onclick = async () => {
-  const description = $("e-desc").value.trim(), amount = parseFloat($("e-amount").value), date = $("e-date").value;
+  const description = $("e-desc").value.trim(), amount = parseAmount($("e-amount").value), date = $("e-date").value;
   if (!description || !(amount > 0) || !date) { $("e-msg").textContent = "Completá concepto, monto y fecha."; return; }
   const { error } = await sb.from("expenses").update({ description, amount, date, currency: $("e-currency").value, kind: $("e-kind").value }).eq("id", editingId);
   if (error) { $("e-msg").textContent = error.message; return; }
