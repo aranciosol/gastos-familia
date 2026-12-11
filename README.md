@@ -10,7 +10,7 @@ Web app para que dos personas carguen gastos, los marquen como compartidos (50/5
 - **Editar y borrar** los movimientos propios.
 - **Búsqueda y filtros**: por palabra, rango de fechas, tipo, quién pagó y moneda, con orden por fecha, concepto o monto.
 - **Duplicados**: marca "posible duplicado" (misma fecha, monto, moneda y concepto) y avisa al cargar o importar.
-- **Importar desde Excel/CSV**: columnas `fecha`, `descripcion`, `monto`, `tipo` y `moneda` (opcional). Hay un botón para bajar la plantilla.
+- **Importar desde Excel/CSV**: columnas `fecha`, `descripcion`, `monto`, `tipo`, `moneda` y `usuario` (las dos últimas opcionales). Solo se importan filas del usuario logueado o sin usuario. Hay un botón para bajar la plantilla.
 - **Color a elección** (se guarda en cada navegador).
 
 ## Archivos

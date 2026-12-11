@@ -94,7 +94,7 @@
 
     <div class="card">
       <strong>Importar desde Excel</strong>
-      <p class="meta">Columnas: <b>fecha</b>, <b>descripcion</b>, <b>monto</b>, <b>tipo</b> (compartido / deuda total), <b>moneda</b> (opcional: ARS, USD, EUR…). Se cargan a tu nombre.</p>
+      <p class="meta">Columnas: <b>fecha</b>, <b>descripcion</b>, <b>monto</b>, <b>tipo</b> (compartido / deuda total), <b>moneda</b> y <b>usuario</b> (opcionales). Solo se importan las filas de tu usuario o sin usuario; las del otro se omiten.</p>
       <div class="row">
         <input id="file" type="file" accept=".xlsx,.xls,.csv">
         <select id="imp-currency" title="Moneda por defecto"></select>
@@ -241,6 +241,7 @@ async function showApp(user) {
   await load();
 }
 
+const mineName = () => nameOf(me);
 const nameOf = id => (members.find(m => m.user_id === id) || { name:"?" }).name;
 
 async function fetchAll(from, to) {
@@ -395,13 +396,13 @@ function parseCurrency(v, def) {
   return /^[A-Z]{3}$/.test(u) ? u : def;
 }
 
-let parsedRows = [], skippedRows = 0, pending = [];
+let parsedRows = [], skippedRows = 0, otherRows = 0, unknownUsers = new Set(), pending = [];
 
 $("btn-template").onclick = () => {
   const ws = XLSX.utils.aoa_to_sheet([
-    ["fecha", "descripcion", "monto", "tipo", "moneda"],
-    ["10/12/2026", "Supermercado", 25000, "compartido", "ARS"],
-    ["11/12/2026", "Suscripción", 12.5, "deuda total", "USD"]
+    ["fecha", "descripcion", "monto", "tipo", "moneda", "usuario"],
+    ["10/12/2026", "Supermercado", 25000, "compartido", "ARS", mineName()],
+    ["11/12/2026", "Suscripción", 12.5, "deuda total", "USD", mineName()]
   ]);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Gastos");
@@ -409,7 +410,7 @@ $("btn-template").onclick = () => {
 };
 
 $("file").onchange = async ev => {
-  parsedRows = []; skippedRows = 0; $("import-msg").textContent = "";
+  parsedRows = []; skippedRows = 0; otherRows = 0; unknownUsers = new Set(); $("import-msg").textContent = "";
   const f = ev.target.files[0];
   if (!f) { refreshImportPreview(); return; }
   try {
@@ -421,12 +422,19 @@ $("file").onchange = async ev => {
       const description = String(o.descripcion ?? o.detalle ?? o.concepto ?? "").trim();
       const amount = parseAmount(o.monto ?? o.importe ?? o.total ?? "");
       if (!description || !(amount > 0)) { skippedRows++; continue; }
+      // Usuario: solo se importan filas propias (vacío o con tu nombre)
+      const who = String(o.usuario ?? o.pago ?? o.pagador ?? o.paga ?? "").trim();
+      if (who) {
+        const owner = members.find(m => norm(m.name) === norm(who));
+        if (!owner) { unknownUsers.add(who); continue; }
+        if (owner.user_id !== me) { otherRows++; continue; }
+      }
       parsedRows.push({
         description, amount, date: parseDate(o.fecha ?? ""), kind: parseKind(o.tipo ?? ""),
         currency: parseCurrency(o.moneda ?? o.divisa ?? "", $("imp-currency").value), paid_by: me
       });
     }
-    if (!parsedRows.length) $("import-msg").textContent = "No encontré filas válidas. Revisá los nombres de columnas.";
+    if (!parsedRows.length && !otherRows && !unknownUsers.size) $("import-msg").textContent = "No encontré filas válidas. Revisá los nombres de columnas.";
   } catch (e) { $("import-msg").textContent = "No pude leer el archivo: " + e.message; }
   refreshImportPreview();
 };
@@ -440,13 +448,15 @@ function refreshImportPreview() {
     if (seen.has(k)) { dups++; if ($("skip-dups").checked) continue; }
     seen.add(k); pending.push(r);
   }
-  if (!parsedRows.length) { $("import-preview").textContent = ""; $("btn-import").classList.add("hide"); return; }
+  if (!parsedRows.length && !otherRows && !unknownUsers.size) { $("import-preview").textContent = ""; $("btn-import").classList.add("hide"); return; }
   const tot = {};
   for (const r of pending) tot[r.currency] = (tot[r.currency] || 0) + r.amount;
   $("import-preview").textContent = `${pending.length} movimientos listos` +
     (pending.length ? " (" + Object.entries(tot).map(([c, v]) => money(v, c)).join(" + ") + ")" : "") +
     (dups ? ` · ${dups} posibles duplicados${$("skip-dups").checked ? " omitidos" : ""}` : "") +
-    (skippedRows ? ` · ${skippedRows} filas inválidas omitidas` : "");
+    (skippedRows ? ` · ${skippedRows} filas inválidas omitidas` : "") +
+    (otherRows ? ` · ${otherRows} filas de otro usuario omitidas (cada uno importa las suyas)` : "") +
+    (unknownUsers.size ? ` · usuario no reconocido: ${[...unknownUsers].slice(0, 3).join(", ")}` : "");
   $("btn-import").classList.toggle("hide", !pending.length);
 }
 
@@ -469,7 +479,7 @@ $("btn-export").onclick = async () => {
     if (!data.length) { msg.textContent = "No hay movimientos en ese rango."; return; }
     const rows = data.map(e => ({
       fecha: e.date, descripcion: e.description, monto: Number(e.amount), moneda: e.currency || "ARS",
-      tipo: KIND_TAG[e.kind], "pagó": nameOf(e.paid_by), "cargado por": nameOf(e.created_by)
+      tipo: KIND_TAG[e.kind], usuario: nameOf(e.paid_by), "cargado por": nameOf(e.created_by)
     }));
     const name = `gastos-familia_${from || "inicio"}_${to || today()}`;
     const ws = XLSX.utils.json_to_sheet(rows);
