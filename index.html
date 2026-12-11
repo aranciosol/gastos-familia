@@ -172,7 +172,7 @@
 </main>
 
 <dialog id="dlg">
-  <strong>Editar movimiento</strong>
+  <strong id="dlg-title">Editar movimiento</strong>
   <input id="e-desc" placeholder="Concepto">
   <div class="row">
     <input id="e-amount" type="text" inputmode="decimal" autocomplete="off" placeholder="Monto">
@@ -216,7 +216,7 @@ const defaultFrom = () => { const d = new Date(); const f = new Date(d.getFullYe
   return `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, "0")}-01`; };
 const dupKey = e => `${e.date}|${Number(e.amount).toFixed(2)}|${e.currency || "ARS"}|${norm(e.description)}`;
 
-let me = null, members = [], expenses = [], editingId = null;
+let me = null, members = [], expenses = [], editingId = null, copyMode = false;
 
 // ---------- Selects ----------
 const opts = (arr, fmt = x => x) => arr.map(x => `<option value="${x}">${fmt(x)}</option>`).join("");
@@ -367,7 +367,7 @@ function render() {
       <div>
         <div>${esc(e.description)}<span class="tag">${KIND_TAG[e.kind]}</span>${isDup(e) ? '<span class="tag dup">⚠ posible duplicado</span>' : ""}</div>
         <div class="meta">${e.date} · <span class="${whoCls}">pagó ${esc(nameOf(e.paid_by))}</span>${e.created_by !== e.paid_by ? ` · cargó ${esc(nameOf(e.created_by))}` : ""}
-          ${e.created_by === me ? ` · <a data-edit="${e.id}">editar</a> · <a data-del="${e.id}">borrar</a>` : ""}</div>
+          ${e.created_by === me ? ` · <a data-edit="${e.id}">editar</a>` : ""} · <a data-copy="${e.id}">copiar</a>${e.created_by === me ? ` · <a data-del="${e.id}">borrar</a>` : ""}</div>
       </div>
       <div class="amt">${money(e.amount, e.currency)}</div>
     </div>`;
@@ -405,11 +405,14 @@ $("list").onclick = async ev => {
       if (error) alert(error.message);
       load();
     }
-  } else if (t.dataset.edit) {
-    const e = expenses.find(x => x.id === t.dataset.edit); if (!e) return;
-    editingId = e.id;
+  } else if (t.dataset.edit || t.dataset.copy) {
+    copyMode = !!t.dataset.copy;
+    const e = expenses.find(x => x.id === (t.dataset.edit || t.dataset.copy)); if (!e) return;
+    editingId = copyMode ? null : e.id;
+    $("dlg-title").textContent = copyMode ? "Copiar movimiento (se guarda como uno nuevo)" : "Editar movimiento";
+    $("e-save").textContent = copyMode ? "Guardar como nuevo" : "Guardar";
     $("e-desc").value = e.description; $("e-amount").value = String(e.amount).replace(".", ","); $("e-currency").value = e.currency;
-    $("e-date").value = e.date; $("e-kind").value = e.kind; $("e-msg").textContent = "";
+    $("e-date").value = copyMode ? today() : e.date; $("e-kind").value = e.kind; $("e-msg").textContent = "";
     $("dlg").showModal();
   }
 };
@@ -417,7 +420,15 @@ $("e-cancel").onclick = () => $("dlg").close();
 $("e-save").onclick = async () => {
   const description = $("e-desc").value.trim(), amount = parseAmount($("e-amount").value), date = $("e-date").value;
   if (!description || !(amount > 0) || !date) { $("e-msg").textContent = "Completá concepto, monto y fecha."; return; }
-  const { error } = await sb.from("expenses").update({ description, amount, date, currency: $("e-currency").value, kind: $("e-kind").value }).eq("id", editingId);
+  const currency = $("e-currency").value, kind = $("e-kind").value;
+  let error;
+  if (copyMode) {
+    const row = { description, amount, date, kind, currency, paid_by: me };
+    if (expenses.some(x => dupKey(x) === dupKey(row)) && !confirm("Ya existe un movimiento igual (misma fecha, monto y concepto). ¿Guardarlo igual?")) return;
+    ({ error } = await sb.from("expenses").insert(row));
+  } else {
+    ({ error } = await sb.from("expenses").update({ description, amount, date, currency, kind }).eq("id", editingId));
+  }
   if (error) { $("e-msg").textContent = error.message; return; }
   $("dlg").close(); await load();
 };
