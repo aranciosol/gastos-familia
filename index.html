@@ -93,17 +93,37 @@
     </div>
 
     <div class="card">
-      <strong>Importar desde Excel</strong>
-      <p class="meta">Columnas: <b>fecha</b>, <b>descripcion</b>, <b>monto</b>, <b>tipo</b> (compartido / deuda total), <b>moneda</b> y <b>usuario</b> (opcionales). Solo se importan las filas de tu usuario o sin usuario; las del otro se omiten.</p>
-      <div class="row">
-        <input id="file" type="file" accept=".xlsx,.xls,.csv">
-        <select id="imp-currency" title="Moneda por defecto"></select>
+      <strong>Importar / Exportar</strong>
+      <div class="row" style="margin-top:6px">
+        <button id="tab-imp" class="ghost">⬆️ Importar</button>
+        <button id="tab-exp" class="ghost">⬇️ Exportar</button>
       </div>
-      <label class="meta"><input id="skip-dups" type="checkbox" checked style="width:auto"> Omitir posibles duplicados</label>
-      <button id="btn-template" class="ghost">Descargar plantilla</button>
-      <div id="import-preview" class="meta"></div>
-      <button id="btn-import" class="hide">Importar</button>
-      <p id="import-msg" class="err"></p>
+
+      <div id="panel-imp" class="hide">
+        <p class="meta">Subí un Excel o CSV con las columnas <b>fecha</b>, <b>descripcion</b>, <b>monto</b>, <b>tipo</b> (compartido / deuda total), <b>moneda</b> y <b>usuario</b> (las dos últimas opcionales). Solo se importan las filas de tu usuario o sin usuario. <a id="btn-template">Descargar plantilla de ejemplo</a></p>
+        <div class="row">
+          <input id="file" type="file" accept=".xlsx,.xls,.csv">
+          <select id="imp-currency" title="Moneda por defecto"></select>
+        </div>
+        <label class="meta"><input id="skip-dups" type="checkbox" checked style="width:auto"> Omitir posibles duplicados</label>
+        <div id="import-preview" class="meta"></div>
+        <button id="btn-import" class="hide">Confirmar importación</button>
+        <p id="import-msg" class="err"></p>
+      </div>
+
+      <div id="panel-exp" class="hide">
+        <p class="meta">Descarga los movimientos de la base. Dejá las fechas vacías para exportar todo, o elegí un rango.</p>
+        <div class="row">
+          <input id="x-from" type="date" title="Desde">
+          <input id="x-to" type="date" title="Hasta">
+        </div>
+        <select id="x-format">
+          <option value="xlsx">Excel (.xlsx) con hoja de resumen</option>
+          <option value="csv">CSV (.csv)</option>
+        </select>
+        <button id="btn-export">Descargar archivo</button>
+        <p id="x-msg" class="err"></p>
+      </div>
     </div>
 
     <div class="card">
@@ -127,21 +147,6 @@
       <button id="btn-clear" class="ghost">Limpiar filtros</button>
       <div id="summary" class="meta" style="margin:8px 0"></div>
       <div id="list"></div>
-    </div>
-
-    <div class="card">
-      <strong>Exportar base de datos</strong>
-      <p class="meta">Descarga todos los movimientos. Dejá las fechas vacías para exportar todo, o elegí un rango.</p>
-      <div class="row">
-        <input id="x-from" type="date" title="Desde">
-        <input id="x-to" type="date" title="Hasta">
-      </div>
-      <select id="x-format">
-        <option value="xlsx">Excel (.xlsx) con hoja de resumen</option>
-        <option value="csv">CSV (.csv)</option>
-      </select>
-      <button id="btn-export">Exportar</button>
-      <p id="x-msg" class="err"></p>
     </div>
 
     <button id="btn-logout" class="ghost">Salir</button>
@@ -365,6 +370,18 @@ $("e-save").onclick = async () => {
   if (error) { $("e-msg").textContent = error.message; return; }
   $("dlg").close(); await load();
 };
+
+// ---------- Importar / Exportar (pestañas) ----------
+let openTab = "";
+function showTab(t) {
+  openTab = openTab === t ? "" : t;
+  $("panel-imp").classList.toggle("hide", openTab !== "imp");
+  $("panel-exp").classList.toggle("hide", openTab !== "exp");
+  $("tab-imp").classList.toggle("ghost", openTab !== "imp");
+  $("tab-exp").classList.toggle("ghost", openTab !== "exp");
+}
+$("tab-imp").onclick = () => showTab("imp");
+$("tab-exp").onclick = () => showTab("exp");
 
 // ---------- Importar desde Excel ----------
 function parseAmount(v) {
