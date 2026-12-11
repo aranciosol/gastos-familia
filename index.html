@@ -31,9 +31,10 @@
 <body>
 <main>
   <h1>🌸 Gastos de la familia</h1>
+  <p id="fatal" class="err"></p>
 
   <!-- LOGIN -->
-  <section id="auth" class="card hide">
+  <section id="auth" class="card">
     <input id="email" type="email" placeholder="Email" autocomplete="email">
     <input id="password" type="password" placeholder="Contraseña (mín. 6)" autocomplete="current-password">
     <input id="name" placeholder="Tu nombre (solo para registrarte)">
@@ -81,19 +82,27 @@
 
 <script>
 // ====== CONFIGURAR (Supabase > Project Settings > API) ======
-const SUPABASE_URL = "PEGAR_URL_AQUI";
-const SUPABASE_ANON_KEY = "PEGAR_ANON_KEY_AQUI";
+const SUPABASE_URL = "https://vswpipebvezcuitpvjee.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_o9TOIGndUlvxilVQ4IkFfg_n5RYf8Fr";
 // ============================================================
 
-const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+if (!window.supabase) { document.getElementById("fatal").textContent = "No se pudo cargar la librería de Supabase (revisá tu conexión o bloqueadores de anuncios)."; }
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const $ = id => document.getElementById(id);
 const money = n => new Intl.NumberFormat("es-AR",{style:"currency",currency:"ARS"}).format(n);
 let me = null, members = [], expenses = [];
 
 async function init() {
-  const { data:{ session } } = await sb.auth.getSession();
-  session ? await showApp(session.user) : showAuth();
+  try {
+    const { data:{ session } } = await sb.auth.getSession();
+    session ? await showApp(session.user) : showAuth();
+  } catch (e) {
+    showAuth();
+    $("fatal").textContent = "Error: " + (e.message || e);
+  }
 }
+window.addEventListener("error", e => { $("fatal").textContent = "Error: " + e.message; });
+window.addEventListener("unhandledrejection", e => { $("fatal").textContent = "Error: " + (e.reason && e.reason.message || e.reason); });
 function showAuth() { $("auth").classList.remove("hide"); $("app").classList.add("hide"); }
 
 async function showApp(user) {
