@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gastos de la familia</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<style>
+  :root {
+    --accent:#d9669a;
+    --soft:color-mix(in srgb, var(--accent) 28%, white);
+    --bg:color-mix(in srgb, var(--accent) 7%, white);
+    --line:color-mix(in srgb, var(--accent) 18%, white);
+    --ink:#3a2a33; --card:#fff;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:620px; margin:0 auto; padding:16px; }
+  header { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  h1 { font-size:1.3rem; margin:8px 0 16px; }
+  .card { background:var(--card); border-radius:16px; padding:16px; margin-bottom:16px; box-shadow:0 2px 8px color-mix(in srgb, var(--accent) 15%, transparent); }
+  input, select, button { font:inherit; padding:10px 12px; border-radius:10px; border:1px solid var(--line); width:100%; margin:4px 0; background:#fff; color:var(--ink); }
+  button { background:var(--accent); color:#fff; border:0; cursor:pointer; font-weight:600; }
+  button.ghost { background:transparent; color:var(--accent); border:1px solid var(--accent); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; } .row > * { flex:1; min-width:120px; }
+  .balance { text-align:center; background:var(--soft); }
+  .balance .big { font-size:1.2rem; font-weight:700; margin:6px 0; }
+  .item { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:10px 0; border-bottom:1px solid var(--line); }
+  .item:last-child { border:0; }
+  .meta { font-size:.8rem; opacity:.7; }
+  .amt { font-weight:700; text-align:right; white-space:nowrap; }
+  .tag { font-size:.7rem; background:var(--soft); border-radius:8px; padding:2px 6px; margin-left:6px; }
+  .tag.dup { background:#ffe3b3; }
+  .err { color:#c0392b; font-size:.9rem; }
+  .hide { display:none; }
+  a { color:var(--accent); cursor:pointer; }
+  .theme { display:flex; gap:6px; align-items:center; }
+  .sw { width:22px; height:22px; border-radius:50%; padding:0; margin:0; border:2px solid #fff; box-shadow:0 0 0 1px var(--line); }
+  .theme input[type=color] { width:30px; height:26px; padding:0; margin:0; border:0; background:none; }
+  dialog { border:0; border-radius:16px; padding:16px; width:min(92vw,420px); }
+  dialog::backdrop { background:#0005; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>🌸 Gastos de la familia</h1>
+    <div class="theme" title="Color de la app">
+      <span id="swatches" class="theme"></span>
+      <input id="accent-custom" type="color" aria-label="Color personalizado">
+    </div>
+  </header>
+  <p id="fatal" class="err"></p>
+
+  <!-- LOGIN -->
+  <section id="auth" class="card">
+    <input id="email" type="email" placeholder="Email" autocomplete="email">
+    <input id="password" type="password" placeholder="Contraseña (mín. 6)" autocomplete="current-password">
+    <input id="name" placeholder="Tu nombre (solo para registrarte)">
+    <div class="row">
+      <button id="btn-login">Entrar</button>
+      <button id="btn-signup" class="ghost">Registrarme</button>
+    </div>
+    <p id="auth-msg" class="err"></p>
+  </section>
+
+  <!-- APP -->
+  <section id="app" class="hide">
+    <div class="card balance">
+      <div class="meta">Balance (todos los movimientos)</div>
+      <div id="balance-text" class="big">—</div>
+    </div>
+
+    <div class="card">
+      <strong>Nuevo movimiento</strong>
+      <input id="desc" placeholder="Concepto (ej: supermercado)">
+      <div class="row">
+        <input id="amount" type="number" inputmode="decimal" step="0.01" min="0" placeholder="Monto">
+        <select id="currency"></select>
+      </div>
+      <div class="row">
+        <input id="date" type="date">
+        <select id="kind"></select>
+      </div>
+      <p class="meta">Se carga a tu nombre.</p>
+      <button id="btn-add">Agregar</button>
+      <p id="form-msg" class="err"></p>
+    </div>
+
+    <div class="card">
+      <strong>Importar desde Excel</strong>
+      <p class="meta">Columnas: <b>fecha</b>, <b>descripcion</b>, <b>monto</b>, <b>tipo</b> (compartido / deuda total), <b>moneda</b> (opcional: ARS, USD, EUR…). Se cargan a tu nombre.</p>
+      <div class="row">
+        <input id="file" type="file" accept=".xlsx,.xls,.csv">
+        <select id="imp-currency" title="Moneda por defecto"></select>
+      </div>
+      <label class="meta"><input id="skip-dups" type="checkbox" checked style="width:auto"> Omitir posibles duplicados</label>
+      <button id="btn-template" class="ghost">Descargar plantilla</button>
+      <div id="import-preview" class="meta"></div>
+      <button id="btn-import" class="hide">Importar</button>
+      <p id="import-msg" class="err"></p>
+    </div>
+
+    <div class="card">
+      <strong>Movimientos</strong>
+      <input id="q" type="search" placeholder="Buscar por palabra…">
+      <div class="row">
+        <input id="f-from" type="date" title="Desde">
+        <input id="f-to" type="date" title="Hasta">
+      </div>
+      <div class="row">
+        <select id="f-kind"></select>
+        <select id="f-who"></select>
+        <select id="f-cur"></select>
+        <select id="f-sort">
+          <option value="date_desc">Fecha: más nueva primero</option>
+          <option value="date_asc">Fecha: más vieja primero</option>
+          <option value="concept">Concepto A–Z</option>
+          <option value="amount_desc">Monto: mayor primero</option>
+        </select>
+      </div>
+      <button id="btn-clear" class="ghost">Limpiar filtros</button>
+      <div id="summary" class="meta" style="margin:8px 0"></div>
+      <div id="list"></div>
+    </div>
+
+    <button id="btn-logout" class="ghost">Salir</button>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <strong>Editar movimiento</strong>
+  <input id="e-desc" placeholder="Concepto">
+  <div class="row">
+    <input id="e-amount" type="number" inputmode="decimal" step="0.01" min="0">
+    <select id="e-currency"></select>
+  </div>
+  <div class="row">
+    <input id="e-date" type="date">
+    <select id="e-kind"></select>
+  </div>
+  <div class="row">
+    <button id="e-save" type="button">Guardar</button>
+    <button id="e-cancel" type="button" class="ghost">Cancelar</button>
+  </div>
+  <p id="e-msg" class="err"></p>
+</dialog>
+
+<script>
+// ====== CONFIGURAR (Supabase > Project Settings > API) ======
+const SUPABASE_URL = "https://vswpipebvezcuitpvjee.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_o9TOIGndUlvxilVQ4IkFfg_n5RYf8Fr";
+// ============================================================
+
+const $ = id => document.getElementById(id);
+if (!window.supabase) $("fatal").textContent = "No se pudo cargar la librería de Supabase (revisá tu conexión o bloqueadores de anuncios).";
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+const CURRENCIES = ["ARS","USD","EUR","BRL","UYU","CLP","GBP"];
+const KINDS = { shared:"Compartido (50/50)", full:"El otro me debe todo", settlement:"Pago para saldar deuda" };
+const KIND_TAG = { shared:"compartido", full:"deuda total", settlement:"pago" };
+
+const money = (n, cur = "ARS") => {
+  try { return new Intl.NumberFormat("es-AR", { style:"currency", currency:cur }).format(n); }
+  catch { return `${cur} ${Number(n).toFixed(2)}`; }
+};
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const norm = s => String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
+const today = () => new Date().toISOString().slice(0, 10);
+const dupKey = e => `${e.date}|${Number(e.amount).toFixed(2)}|${e.currency || "ARS"}|${norm(e.description)}`;
+
+let me = null, members = [], expenses = [], editingId = null;
+
+// ---------- Selects ----------
+const opts = (arr, fmt = x => x) => arr.map(x => `<option value="${x}">${fmt(x)}</option>`).join("");
+const kindOpts = Object.entries(KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
+$("currency").innerHTML = $("e-currency").innerHTML = $("imp-currency").innerHTML = opts(CURRENCIES);
+$("kind").innerHTML = $("e-kind").innerHTML = kindOpts;
+$("f-kind").innerHTML = `<option value="">Todos los tipos</option>${kindOpts}<option value="dup">⚠ Posibles duplicados</option>`;
+$("f-cur").innerHTML = `<option value="">Todas las monedas</option>${opts(CURRENCIES)}`;
+
+// ---------- Color ----------
+const PRESETS = ["#d9669a", "#9b7bd6", "#4fa3c7", "#4aa987", "#e08a5a"];
+function applyAccent(c, save = true) {
+  document.documentElement.style.setProperty("--accent", c);
+  $("accent-custom").value = c;
+  if (save) { try { localStorage.setItem("accent", c); } catch {} }
+}
+$("swatches").innerHTML = PRESETS.map(c => `<button class="sw" data-c="${c}" style="background:${c}" aria-label="Color ${c}"></button>`).join("");
+$("swatches").onclick = ev => { if (ev.target.dataset.c) applyAccent(ev.target.dataset.c); };
+$("accent-custom").oninput = ev => applyAccent(ev.target.value);
+try { applyAccent(localStorage.getItem("accent") || PRESETS[0], false); } catch { applyAccent(PRESETS[0], false); }
+
+// ---------- Sesión ----------
+async function init() {
+  try {
+    const { data:{ session } } = await sb.auth.getSession();
+    session ? await showApp(session.user) : showAuth();
+  } catch (e) {
+    showAuth();
+    $("fatal").textContent = "Error: " + (e.message || e);
+  }
+}
+window.addEventListener("error", e => { $("fatal").textContent = "Error: " + e.message; });
+window.addEventListener("unhandledrejection", e => { $("fatal").textContent = "Error: " + ((e.reason && e.reason.message) || e.reason); });
+function showAuth() { $("auth").classList.remove("hide"); $("app").classList.add("hide"); }
+
+async function showApp(user) {
+  const { data: m, error } = await sb.from("members").select("*");
+  if (error || !m.length) {
+    $("auth").classList.remove("hide");
+    $("auth-msg").textContent = "Tu usuario no es miembro de esta familia.";
+    return;
+  }
+  members = m; me = user.id;
+  $("auth").classList.add("hide"); $("app").classList.remove("hide");
+  $("date").value = today();
+  $("f-who").innerHTML = `<option value="">Pagó cualquiera</option><option value="me">Pagué yo</option><option value="other">Pagó el otro</option>`;
+  await load();
+}
+
+const nameOf = id => (members.find(m => m.user_id === id) || { name:"?" }).name;
+
+async function load() {
+  const { data, error } = await sb.from("expenses").select("*");
+  if (error) { $("form-msg").textContent = error.message; return; }
+  expenses = data.map(e => ({ ...e, amount: Number(e.amount), currency: e.currency || "ARS" }));
+  render();
+  refreshImportPreview();
+}
+
+// ---------- Render ----------
+function render() {
+  // Balance por moneda (sin conversión)
+  const nets = {};
+  for (const e of expenses) {
+    const owed = e.kind === "shared" ? e.amount / 2 : e.amount;
+    nets[e.currency] = (nets[e.currency] || 0) + (e.paid_by === me ? owed : -owed);
+  }
+  const other = members.find(m => m.user_id !== me);
+  const otherName = other ? other.name : "el otro";
+  const lines = Object.entries(nets)
+    .map(([cur, n]) => [cur, Math.round(n * 100) / 100]).filter(([, n]) => Math.abs(n) >= 0.01)
+    .map(([cur, n]) => n > 0 ? `${esc(otherName)} te debe ${money(n, cur)}` : `Le debés ${money(-n, cur)} a ${esc(otherName)}`);
+  $("balance-text").innerHTML = lines.length ? lines.join("<br>") : "Están a mano 🎉";
+
+  // Duplicados
+  const counts = {};
+  for (const e of expenses) counts[dupKey(e)] = (counts[dupKey(e)] || 0) + 1;
+  const isDup = e => counts[dupKey(e)] > 1;
+
+  // Filtros
+  const q = norm($("q").value), from = $("f-from").value, to = $("f-to").value;
+  const fk = $("f-kind").value, fw = $("f-who").value, fc = $("f-cur").value;
+  let list = expenses.filter(e =>
+    (!q || norm(e.description).includes(q)) &&
+    (!from || e.date >= from) && (!to || e.date <= to) &&
+    (!fk || (fk === "dup" ? isDup(e) : e.kind === fk)) &&
+    (!fw || (fw === "me" ? e.paid_by === me : e.paid_by !== me)) &&
+    (!fc || e.currency === fc));
+
+  const sort = $("f-sort").value;
+  list.sort((a, b) =>
+    sort === "date_asc" ? a.date.localeCompare(b.date) || a.created_at.localeCompare(b.created_at) :
+    sort === "concept" ? norm(a.description).localeCompare(norm(b.description)) :
+    sort === "amount_desc" ? b.amount - a.amount :
+    b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at));
+
+  // Resumen de lo filtrado
+  const tot = {};
+  for (const e of list) tot[e.currency] = (tot[e.currency] || 0) + e.amount;
+  $("summary").textContent = `${list.length} movimientos` +
+    (list.length ? " · Total: " + Object.entries(tot).map(([c, v]) => money(v, c)).join(" + ") : "");
+
+  $("list").innerHTML = list.map(e => `
+    <div class="item">
+      <div>
+        <div>${esc(e.description)}<span class="tag">${KIND_TAG[e.kind]}</span>${isDup(e) ? '<span class="tag dup">⚠ posible duplicado</span>' : ""}</div>
+        <div class="meta">${e.date} · pagó ${esc(nameOf(e.paid_by))}
+          ${e.created_by === me ? ` · <a data-edit="${e.id}">editar</a> · <a data-del="${e.id}">borrar</a>` : ""}</div>
+      </div>
+      <div class="amt">${money(e.amount, e.currency)}</div>
+    </div>`).join("") || '<p class="meta">No hay movimientos para mostrar.</p>';
+}
+
+["q", "f-from", "f-to", "f-kind", "f-who", "f-cur", "f-sort"].forEach(id => $(id).addEventListener("input", render));
+$("btn-clear").onclick = () => {
+  ["q", "f-from", "f-to", "f-kind", "f-who", "f-cur"].forEach(id => $(id).value = "");
+  $("f-sort").value = "date_desc"; render();
+};
+
+// ---------- Alta ----------
+async function addExpense(kind, description, amount, date, currency) {
+  $("form-msg").textContent = "";
+  if (kind === "settlement" && !description) description = "Pago de deuda";
+  if (!description || !(amount > 0) || !date) { $("form-msg").textContent = "Completá concepto, monto y fecha."; return; }
+  const row = { description, amount, date, kind, currency, paid_by: me };
+  if (expenses.some(e => dupKey(e) === dupKey(row)) && !confirm("Ya existe un movimiento igual (misma fecha, monto y concepto). ¿Agregarlo igual?")) return;
+  const { error } = await sb.from("expenses").insert(row);
+  if (error) { $("form-msg").textContent = error.message; return; }
+  $("desc").value = ""; $("amount").value = "";
+  await load();
+}
+$("btn-add").onclick = () => addExpense($("kind").value, $("desc").value.trim(), parseFloat($("amount").value), $("date").value, $("currency").value);
+
+// ---------- Editar / borrar ----------
+$("list").onclick = async ev => {
+  const t = ev.target;
+  if (t.dataset.del) {
+    if (confirm("¿Borrar este movimiento?")) {
+      const { error } = await sb.from("expenses").delete().eq("id", t.dataset.del);
+      if (error) alert(error.message);
+      load();
+    }
+  } else if (t.dataset.edit) {
+    const e = expenses.find(x => x.id === t.dataset.edit); if (!e) return;
+    editingId = e.id;
+    $("e-desc").value = e.description; $("e-amount").value = e.amount; $("e-currency").value = e.currency;
+    $("e-date").value = e.date; $("e-kind").value = e.kind; $("e-msg").textContent = "";
+    $("dlg").showModal();
+  }
+};
+$("e-cancel").onclick = () => $("dlg").close();
+$("e-save").onclick = async () => {
+  const description = $("e-desc").value.trim(), amount = parseFloat($("e-amount").value), date = $("e-date").value;
+  if (!description || !(amount > 0) || !date) { $("e-msg").textContent = "Completá concepto, monto y fecha."; return; }
+  const { error } = await sb.from("expenses").update({ description, amount, date, currency: $("e-currency").value, kind: $("e-kind").value }).eq("id", editingId);
+  if (error) { $("e-msg").textContent = error.message; return; }
+  $("dlg").close(); await load();
+};
+
+// ---------- Importar desde Excel ----------
+function parseAmount(v) {
+  if (typeof v === "number") return v;
+  let s = String(v).replace(/[^0-9,.\-]/g, "");
+  if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");
+  else if (s.includes(",") && s.includes(".")) {
+    s = s.lastIndexOf(",") > s.lastIndexOf(".") ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "");
+  } else if (s.includes(",")) s = s.replace(",", ".");
+  return parseFloat(s);
+}
+function parseDate(v) {
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (typeof v === "number") return new Date(Math.round((v - 25569) * 86400000)).toISOString().slice(0, 10);
+  const t = String(v).trim();
+  const m = t.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/);
+  if (m) return `${m[3].length === 2 ? "20" + m[3] : m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  if (/^\d{4}-\d{2}-\d{2}/.test(t)) return t.slice(0, 10);
+  return today();
+}
+const parseKind = v => /deuda|total|full|completo|todo/.test(norm(v)) ? "full" : /pago|saldo|settle/.test(norm(v)) ? "settlement" : "shared";
+function parseCurrency(v, def) {
+  const t = norm(v);
+  if (!t) return def;
+  if (/^(usd|u\$s|us\$|dolar|dollar)/.test(t)) return "USD";
+  if (/^(ars|\$|peso)/.test(t)) return "ARS";
+  if (/^(eur|euro)/.test(t)) return "EUR";
+  const u = String(v).trim().toUpperCase();
+  return /^[A-Z]{3}$/.test(u) ? u : def;
+}
+
+let parsedRows = [], skippedRows = 0, pending = [];
+
+$("btn-template").onclick = () => {
+  const ws = XLSX.utils.aoa_to_sheet([
+    ["fecha", "descripcion", "monto", "tipo", "moneda"],
+    ["10/12/2026", "Supermercado", 25000, "compartido", "ARS"],
+    ["11/12/2026", "Suscripción", 12.5, "deuda total", "USD"]
+  ]);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Gastos");
+  XLSX.writeFile(wb, "plantilla-gastos.xlsx");
+};
+
+$("file").onchange = async ev => {
+  parsedRows = []; skippedRows = 0; $("import-msg").textContent = "";
+  const f = ev.target.files[0];
+  if (!f) { refreshImportPreview(); return; }
+  try {
+    const wb = XLSX.read(await f.arrayBuffer(), { type: "array" });
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" });
+    for (const r of rows) {
+      const o = {};
+      for (const k in r) o[norm(k)] = r[k];
+      const description = String(o.descripcion ?? o.detalle ?? o.concepto ?? "").trim();
+      const amount = parseAmount(o.monto ?? o.importe ?? o.total ?? "");
+      if (!description || !(amount > 0)) { skippedRows++; continue; }
+      parsedRows.push({
+        description, amount, date: parseDate(o.fecha ?? ""), kind: parseKind(o.tipo ?? ""),
+        currency: parseCurrency(o.moneda ?? o.divisa ?? "", $("imp-currency").value), paid_by: me
+      });
+    }
+    if (!parsedRows.length) $("import-msg").textContent = "No encontré filas válidas. Revisá los nombres de columnas.";
+  } catch (e) { $("import-msg").textContent = "No pude leer el archivo: " + e.message; }
+  refreshImportPreview();
+};
+$("skip-dups").onchange = refreshImportPreview;
+
+function refreshImportPreview() {
+  pending = []; let dups = 0;
+  const seen = new Set(expenses.map(dupKey));
+  for (const r of parsedRows) {
+    const k = dupKey(r);
+    if (seen.has(k)) { dups++; if ($("skip-dups").checked) continue; }
+    seen.add(k); pending.push(r);
+  }
+  if (!parsedRows.length) { $("import-preview").textContent = ""; $("btn-import").classList.add("hide"); return; }
+  const tot = {};
+  for (const r of pending) tot[r.currency] = (tot[r.currency] || 0) + r.amount;
+  $("import-preview").textContent = `${pending.length} movimientos listos` +
+    (pending.length ? " (" + Object.entries(tot).map(([c, v]) => money(v, c)).join(" + ") + ")" : "") +
+    (dups ? ` · ${dups} posibles duplicados${$("skip-dups").checked ? " omitidos" : ""}` : "") +
+    (skippedRows ? ` · ${skippedRows} filas inválidas omitidas` : "");
+  $("btn-import").classList.toggle("hide", !pending.length);
+}
+
+$("btn-import").onclick = async () => {
+  const { error } = await sb.from("expenses").insert(pending);
+  if (error) { $("import-msg").textContent = error.message; return; }
+  const n = pending.length;
+  parsedRows = []; pending = []; $("file").value = "";
+  await load();
+  $("import-preview").textContent = `Se importaron ${n} movimientos ✔`;
+};
+
+// ---------- Auth ----------
+$("btn-login").onclick = async () => {
+  const { data, error } = await sb.auth.signInWithPassword({ email: $("email").value, password: $("password").value });
+  error ? $("auth-msg").textContent = error.message : showApp(data.user);
+};
+$("btn-signup").onclick = async () => {
+  const { data, error } = await sb.auth.signUp({
+    email: $("email").value, password: $("password").value,
+    options: { data: { name: $("name").value.trim() } }
+  });
+  if (error) $("auth-msg").textContent = error.message;
+  else if (data.session) showApp(data.user);
+  else $("auth-msg").textContent = "Revisá tu mail para confirmar la cuenta y después entrá.";
+};
+$("btn-logout").onclick = async () => { await sb.auth.signOut(); location.reload(); };
+
+init();
+</script>
+</body>
+</html>
