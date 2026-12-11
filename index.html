@@ -100,13 +100,19 @@
       </div>
 
       <div id="panel-imp" class="hide">
-        <p class="meta">Subí un Excel o CSV con las columnas <b>fecha</b>, <b>descripcion</b>, <b>monto</b>, <b>tipo</b> (compartido / deuda total), <b>moneda</b> y <b>usuario</b> (las dos últimas opcionales). Solo se importan las filas de tu usuario o sin usuario. <a id="btn-template">Descargar plantilla de ejemplo</a></p>
+        <p class="meta">Subí un Excel o CSV: tu planilla de gastos o el <b>resumen de tu tarjeta</b>. La app detecta las columnas (podés corregirlas) y antes de importar revisás cada fila. Todo se carga a tu nombre.</p>
+        <input id="file" type="file" accept=".xlsx,.xls,.csv">
         <div class="row">
-          <input id="file" type="file" accept=".xlsx,.xls,.csv">
-          <select id="imp-currency" title="Moneda por defecto"></select>
+          <label class="meta">Moneda por defecto<select id="imp-currency"></select></label>
+          <label class="meta">Tipo por defecto<select id="imp-kind">
+            <option value="shared">Compartido (50/50)</option>
+            <option value="full">El otro me debe todo</option>
+          </select></label>
         </div>
+        <div id="map" class="hide"></div>
         <label class="meta"><input id="skip-dups" type="checkbox" checked style="width:auto"> Omitir posibles duplicados</label>
-        <div id="import-preview" class="meta"></div>
+        <div id="import-preview" class="meta" style="margin:6px 0"></div>
+        <div id="import-list" style="max-height:340px; overflow:auto"></div>
         <button id="btn-import" class="hide">Confirmar importación</button>
         <p id="import-msg" class="err"></p>
       </div>
@@ -383,7 +389,8 @@ function showTab(t) {
 $("tab-imp").onclick = () => showTab("imp");
 $("tab-exp").onclick = () => showTab("exp");
 
-// ---------- Importar desde Excel ----------
+// ---------- Importar desde Excel / CSV / resumen de tarjeta ----------
+const MES = { ene:1, feb:2, mar:3, abr:4, may:5, jun:6, jul:7, ago:8, sep:9, set:9, oct:10, nov:11, dic:12 };
 function parseAmount(v) {
   if (typeof v === "number") return v;
   let s = String(v).replace(/[^0-9,.\-]/g, "");
@@ -393,14 +400,18 @@ function parseAmount(v) {
   } else if (s.includes(",")) s = s.replace(",", ".");
   return parseFloat(s);
 }
-function parseDate(v) {
+const pad = n => String(n).padStart(2, "0");
+function parseDate(v) {                      // devuelve "YYYY-MM-DD" o "" si no se entiende
   if (v instanceof Date) return v.toISOString().slice(0, 10);
-  if (typeof v === "number") return new Date(Math.round((v - 25569) * 86400000)).toISOString().slice(0, 10);
+  if (typeof v === "number") return v > 20000 ? new Date(Math.round((v - 25569) * 86400000)).toISOString().slice(0, 10) : "";
   const t = String(v).trim();
-  const m = t.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/);
-  if (m) return `${m[3].length === 2 ? "20" + m[3] : m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  if (!t) return "";
+  let m = t.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/);
+  if (m) return `${m[3].length === 2 ? "20" + m[3] : m[3]}-${pad(m[2])}-${pad(m[1])}`;
   if (/^\d{4}-\d{2}-\d{2}/.test(t)) return t.slice(0, 10);
-  return today();
+  m = norm(t).match(/^(\d{1,2})[\s\/\-.]+(?:de\s+)?([a-z]{3})[a-z]*\.?[\s\/\-.]+(?:de\s+)?(\d{2,4})$/);
+  if (m && MES[m[2]]) return `${m[3].length === 2 ? "20" + m[3] : m[3]}-${pad(MES[m[2]])}-${pad(m[1])}`;
+  return "";
 }
 const parseKind = v => /deuda|total|full|completo|todo/.test(norm(v)) ? "full" : /pago|saldo|settle/.test(norm(v)) ? "settlement" : "shared";
 function parseCurrency(v, def) {
@@ -413,77 +424,141 @@ function parseCurrency(v, def) {
   return /^[A-Z]{3}$/.test(u) ? u : def;
 }
 
-let parsedRows = [], skippedRows = 0, otherRows = 0, unknownUsers = new Set(), pending = [];
+// Campos que la app necesita y cómo reconocer su columna
+const FIELDS = [
+  ["fecha", "Fecha",                     h => /fecha|^date$|^dia$/.test(h)],
+  ["desc",  "Concepto",                  h => /descripcion|detalle|concepto|comercio|establecimiento|referencia|movimiento|leyenda/.test(h)],
+  ["monto", "Monto",                     h => /monto|importe|pesos|debito|consumo|valor|total/.test(h) && !/dolar|usd|u\$s/.test(h)],
+  ["usd",   "Monto en dólares (opc.)",   h => /dolar|usd|u\$s/.test(h)],
+  ["cur",   "Moneda (opc.)",             h => /moneda|divisa|currency/.test(h)],
+  ["user",  "Usuario (opc.)",            h => /^(usuario|pagador|paga|pago)$/.test(h)],
+  ["tipo",  "Tipo (opc.)",               h => /^tipo$|clasificacion/.test(h)]
+];
 
-$("btn-template").onclick = () => {
-  const ws = XLSX.utils.aoa_to_sheet([
-    ["fecha", "descripcion", "monto", "tipo", "moneda", "usuario"],
-    ["10/12/2026", "Supermercado", 25000, "compartido", "ARS", mineName()],
-    ["11/12/2026", "Suscripción", 12.5, "deuda total", "USD", mineName()]
-  ]);
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "Gastos");
-  XLSX.writeFile(wb, "plantilla-gastos.xlsx");
-};
+let sheet = { headers: [], rows: [] }, items = [], skippedRows = 0, otherRows = 0, unknownUsers = new Set();
 
-$("file").onchange = async ev => {
-  parsedRows = []; skippedRows = 0; otherRows = 0; unknownUsers = new Set(); $("import-msg").textContent = "";
-  const f = ev.target.files[0];
-  if (!f) { refreshImportPreview(); return; }
-  try {
-    const wb = XLSX.read(await f.arrayBuffer(), { type: "array" });
-    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" });
-    for (const r of rows) {
-      const o = {};
-      for (const k in r) o[norm(k)] = r[k];
-      const description = String(o.descripcion ?? o.detalle ?? o.concepto ?? "").trim();
-      const amount = parseAmount(o.monto ?? o.importe ?? o.total ?? "");
-      if (!description || !(amount > 0)) { skippedRows++; continue; }
-      // Usuario: solo se importan filas propias (vacío o con tu nombre)
-      const who = String(o.usuario ?? o.pago ?? o.pagador ?? o.paga ?? "").trim();
-      if (who) {
-        const owner = members.find(m => norm(m.name) === norm(who));
-        if (!owner) { unknownUsers.add(who); continue; }
-        if (owner.user_id !== me) { otherRows++; continue; }
-      }
-      parsedRows.push({
-        description, amount, date: parseDate(o.fecha ?? ""), kind: parseKind(o.tipo ?? ""),
-        currency: parseCurrency(o.moneda ?? o.divisa ?? "", $("imp-currency").value), paid_by: me
-      });
-    }
-    if (!parsedRows.length && !otherRows && !unknownUsers.size) $("import-msg").textContent = "No encontré filas válidas. Revisá los nombres de columnas.";
-  } catch (e) { $("import-msg").textContent = "No pude leer el archivo: " + e.message; }
-  refreshImportPreview();
-};
-$("skip-dups").onchange = refreshImportPreview;
-
-function refreshImportPreview() {
-  pending = []; let dups = 0;
-  const seen = new Set(expenses.map(dupKey));
-  for (const r of parsedRows) {
-    const k = dupKey(r);
-    if (seen.has(k)) { dups++; if ($("skip-dups").checked) continue; }
-    seen.add(k); pending.push(r);
+function loadSheet(aoa) {
+  // Busca la fila de encabezados (los resúmenes de tarjeta suelen tener títulos arriba)
+  let best = 0, bestScore = 0;
+  aoa.slice(0, 30).forEach((r, i) => {
+    const score = FIELDS.filter(f => r.some(c => f[2](norm(c)))).length;
+    if (score > bestScore) { bestScore = score; best = i; }
+  });
+  const hdr = bestScore >= 2 ? best : 0;
+  const headers = aoa[hdr].map((c, i) => String(c).trim() || `Columna ${i + 1}`);
+  const rows = aoa.slice(hdr + 1).filter(r => r.some(c => String(c).trim() !== ""));
+  sheet = { headers, rows };
+  // Autodetección: cada columna se usa una sola vez
+  const used = new Set(), pick = {};
+  for (const [key, , test] of FIELDS) {
+    const i = headers.findIndex((h, idx) => !used.has(idx) && test(norm(h)));
+    if (i >= 0) { used.add(i); pick[key] = i; }
   }
-  if (!parsedRows.length && !otherRows && !unknownUsers.size) { $("import-preview").textContent = ""; $("btn-import").classList.add("hide"); return; }
-  const tot = {};
-  for (const r of pending) tot[r.currency] = (tot[r.currency] || 0) + r.amount;
-  $("import-preview").textContent = `${pending.length} movimientos listos` +
-    (pending.length ? " (" + Object.entries(tot).map(([c, v]) => money(v, c)).join(" + ") + ")" : "") +
-    (dups ? ` · ${dups} posibles duplicados${$("skip-dups").checked ? " omitidos" : ""}` : "") +
-    (skippedRows ? ` · ${skippedRows} filas inválidas omitidas` : "") +
-    (otherRows ? ` · ${otherRows} filas de otro usuario omitidas (cada uno importa las suyas)` : "") +
-    (unknownUsers.size ? ` · usuario no reconocido: ${[...unknownUsers].slice(0, 3).join(", ")}` : "");
-  $("btn-import").classList.toggle("hide", !pending.length);
+  $("map").innerHTML = '<div class="meta">Columnas detectadas (corregilas si hace falta):</div><div class="row">' +
+    FIELDS.map(([key, label]) => `<label class="meta">${label}<select id="map-${key}" data-map="1">
+      <option value="">— no usar —</option>${headers.map((h, i) => `<option value="${i}"${pick[key] === i ? " selected" : ""}>${esc(h)}</option>`).join("")}
+    </select></label>`).join("") + "</div>";
+  $("map").classList.remove("hide");
 }
 
+const cell = (r, f) => { const i = $("map-" + f).value; return i === "" ? "" : r[Number(i)]; };
+
+function buildItems() {
+  items = []; skippedRows = 0; otherRows = 0; unknownUsers = new Set();
+  const seen = new Set(expenses.map(dupKey));
+  const defCur = $("imp-currency").value, defKind = $("imp-kind").value, skip = $("skip-dups").checked;
+  for (const r of sheet.rows) {
+    const description = String(cell(r, "desc")).trim();
+    let amount = parseAmount(cell(r, "monto")), currency = parseCurrency(cell(r, "cur"), defCur);
+    if (!(amount > 0)) { const u = parseAmount(cell(r, "usd")); if (u > 0) { amount = u; currency = "USD"; } }
+    if (!description || !(amount > 0)) { skippedRows++; continue; }
+    const who = String(cell(r, "user")).trim();
+    if (who) {
+      const owner = members.find(m => norm(m.name) === norm(who));
+      if (!owner) { unknownUsers.add(who); continue; }
+      if (owner.user_id !== me) { otherRows++; continue; }
+    }
+    const d = parseDate(cell(r, "fecha"));
+    const it = {
+      description, amount, currency, date: d || today(), dateGuess: !d,
+      kind: $("map-tipo").value !== "" ? parseKind(cell(r, "tipo")) : defKind
+    };
+    const k = dupKey(it);
+    it.dup = seen.has(k); seen.add(k);
+    it.checked = !(it.dup && skip);
+    items.push(it);
+  }
+}
+
+function renderImport() {
+  const sel = items.filter(i => i.checked);
+  const tot = {};
+  for (const i of sel) tot[i.currency] = (tot[i.currency] || 0) + i.amount;
+  $("import-preview").textContent = items.length || otherRows || unknownUsers.size
+    ? `${sel.length} de ${items.length} filas seleccionadas` +
+      (sel.length ? " (" + Object.entries(tot).map(([c, v]) => money(v, c)).join(" + ") + ")" : "") +
+      (skippedRows ? ` · ${skippedRows} filas sin concepto o monto válido omitidas` : "") +
+      (otherRows ? ` · ${otherRows} filas de otro usuario omitidas` : "") +
+      (unknownUsers.size ? ` · usuario no reconocido: ${[...unknownUsers].slice(0, 3).join(", ")}` : "")
+    : "No encontré filas válidas. Revisá que Fecha, Concepto y Monto apunten a las columnas correctas.";
+  $("import-list").innerHTML = items.map((it, i) => `
+    <div class="item" style="padding:6px 0">
+      <label style="display:flex; gap:8px; align-items:center; flex:1; min-width:0">
+        <input type="checkbox" data-i="${i}" ${it.checked ? "checked" : ""} style="width:auto; margin:0">
+        <span style="min-width:0">${esc(it.description)}${it.dup ? '<span class="tag dup">⚠ duplicado</span>' : ""}
+          <span class="meta" style="display:block">${it.date}${it.dateGuess ? " ⚠ sin fecha válida, se usa hoy" : ""}</span></span>
+      </label>
+      <div style="text-align:right">
+        <div class="amt">${money(it.amount, it.currency)}</div>
+        <select data-k="${i}" style="padding:4px; font-size:.8rem; width:auto; margin:0">
+          ${Object.entries(KINDS).map(([k, v]) => `<option value="${k}"${it.kind === k ? " selected" : ""}>${v}</option>`).join("")}
+        </select>
+      </div>
+    </div>`).join("");
+  $("btn-import").textContent = `Confirmar importación (${sel.length})`;
+  $("btn-import").classList.toggle("hide", !sel.length);
+}
+
+function refreshImportPreview() { if (sheet.rows.length) { buildItems(); renderImport(); } }
+const rebuild = () => { if (sheet.rows.length) { buildItems(); renderImport(); } };
+
+$("file").onchange = async ev => {
+  sheet = { headers: [], rows: [] }; items = []; $("import-msg").textContent = "";
+  $("map").classList.add("hide"); $("import-list").innerHTML = ""; $("import-preview").textContent = ""; $("btn-import").classList.add("hide");
+  const f = ev.target.files[0]; if (!f) return;
+  try {
+    const wb = XLSX.read(await f.arrayBuffer(), { type: "array" });
+    const aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: "" });
+    if (aoa.length < 2) { $("import-msg").textContent = "El archivo está vacío o tiene una sola fila."; return; }
+    loadSheet(aoa); rebuild();
+  } catch (e) { $("import-msg").textContent = "No pude leer el archivo: " + e.message; }
+};
+$("map").onchange = rebuild;
+$("imp-currency").onchange = rebuild;
+$("skip-dups").onchange = () => { const skip = $("skip-dups").checked; items.forEach(i => { if (i.dup) i.checked = !skip; }); renderImport(); };
+$("imp-kind").onchange = () => {
+  if ($("map-tipo") && $("map-tipo").value !== "") return;       // si hay columna de tipo, manda el archivo
+  items.forEach(i => i.kind = $("imp-kind").value); renderImport();
+};
+$("import-list").onchange = ev => {
+  const t = ev.target;
+  if (t.dataset.i !== undefined) items[Number(t.dataset.i)].checked = t.checked;
+  if (t.dataset.k !== undefined) items[Number(t.dataset.k)].kind = t.value;
+  renderImport();
+};
+
 $("btn-import").onclick = async () => {
-  const { error } = await sb.from("expenses").insert(pending);
-  if (error) { $("import-msg").textContent = error.message; return; }
-  const n = pending.length;
-  parsedRows = []; pending = []; $("file").value = "";
+  const rows = items.filter(i => i.checked).map(i => ({
+    description: i.description, amount: i.amount, date: i.date, kind: i.kind, currency: i.currency, paid_by: me
+  }));
+  for (let i = 0; i < rows.length; i += 500) {
+    const { error } = await sb.from("expenses").insert(rows.slice(i, i + 500));
+    if (error) { $("import-msg").textContent = error.message; return; }
+  }
+  sheet = { headers: [], rows: [] }; items = []; $("file").value = "";
+  $("map").classList.add("hide"); $("import-list").innerHTML = ""; $("btn-import").classList.add("hide");
   await load();
-  $("import-preview").textContent = `Se importaron ${n} movimientos ✔`;
+  $("import-preview").textContent = `Se importaron ${rows.length} movimientos ✔`;
 };
 
 // ---------- Exportar ----------
