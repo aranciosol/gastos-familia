@@ -30,6 +30,8 @@
   .item:last-child { border:0; }
   .meta { font-size:.8rem; opacity:.7; }
   .amt { font-weight:700; text-align:right; white-space:nowrap; }
+  .month { display:flex; align-items:center; gap:10px; margin:14px 0 2px; font-weight:700; color:var(--accent); }
+  .month::after { content:""; flex:1; border-top:2px solid var(--soft); }
   .tag { font-size:.7rem; background:var(--soft); border-radius:8px; padding:2px 6px; margin-left:6px; }
   .tag.dup { background:#ffe3b3; }
   .err { color:#c0392b; font-size:.9rem; }
@@ -192,6 +194,7 @@ const CURRENCIES = ["ARS","USD","EUR","BRL","UYU","CLP","GBP"];
 const KINDS = { shared:"Compartido (50/50)", full:"El otro me debe todo", settlement:"Pago para saldar deuda" };
 const KIND_TAG = { shared:"compartido", full:"deuda total", settlement:"pago" };
 
+const MESES = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
 const money = (n, cur = "ARS") => {
   try { return new Intl.NumberFormat("es-AR", { style:"currency", currency:cur }).format(n); }
   catch { return `${cur} ${Number(n).toFixed(2)}`; }
@@ -327,7 +330,16 @@ function render() {
     (list.length ? " · Total: " + Object.entries(tot).map(([c, v]) => esc(money(v, c))).join(" + ") : "") +
     (older ? `<br>${older} movimientos anteriores al ${esc(from)} no se muestran · <a id="show-all">ver todos</a>` : "");
 
-  $("list").innerHTML = list.map(e => `
+  // Separador por mes (solo cuando la lista está ordenada por fecha)
+  const byDate = sort === "date_desc" || sort === "date_asc";
+  let lastMonth = "";
+  $("list").innerHTML = list.map(e => {
+    let head = "";
+    if (byDate && e.date.slice(0, 7) !== lastMonth) {
+      lastMonth = e.date.slice(0, 7);
+      head = `<div class="month">${MESES[Number(lastMonth.slice(5)) - 1]} ${lastMonth.slice(0, 4)}</div>`;
+    }
+    return head + `
     <div class="item">
       <div>
         <div>${esc(e.description)}<span class="tag">${KIND_TAG[e.kind]}</span>${isDup(e) ? '<span class="tag dup">⚠ posible duplicado</span>' : ""}</div>
@@ -335,7 +347,8 @@ function render() {
           ${e.created_by === me ? ` · <a data-edit="${e.id}">editar</a> · <a data-del="${e.id}">borrar</a>` : ""}</div>
       </div>
       <div class="amt">${money(e.amount, e.currency)}</div>
-    </div>`).join("") || '<p class="meta">No hay movimientos para mostrar.</p>';
+    </div>`;
+  }).join("") || '<p class="meta">No hay movimientos para mostrar.</p>';
 }
 
 ["q", "f-from", "f-to", "f-kind", "f-who", "f-cur", "f-sort"].forEach(id => $(id).addEventListener("input", render));
