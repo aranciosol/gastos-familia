@@ -100,7 +100,7 @@
       </div>
 
       <div id="panel-imp" class="hide">
-        <p class="meta">Subí un Excel o CSV: tu planilla de gastos o el <b>resumen de tu tarjeta</b>. La app detecta las columnas (podés corregirlas) y antes de importar revisás cada fila. Todo se carga a tu nombre.</p>
+        <p class="meta">Subí un Excel o CSV: tu planilla de gastos o el <b>resumen de tu tarjeta</b>. La app detecta las columnas (podés corregirlas) y antes de importar revisás cada fila. Si el archivo trae una columna con el <b>usuario</b>, asignás cada nombre a uno de los usuarios de la app y cada gasto queda a nombre de quien corresponde. Sin esa columna, todo se carga a tu nombre.</p>
         <input id="file" type="file" accept=".xlsx,.xls,.csv">
         <div class="row">
           <label class="meta">Moneda por defecto<select id="imp-currency"></select></label>
@@ -110,6 +110,7 @@
           </select></label>
         </div>
         <div id="map" class="hide"></div>
+        <div id="usermap" class="hide"></div>
         <label class="meta"><input id="skip-dups" type="checkbox" checked style="width:auto"> Omitir posibles duplicados</label>
         <div id="import-preview" class="meta" style="margin:6px 0"></div>
         <div id="import-list" style="max-height:340px; overflow:auto"></div>
@@ -431,11 +432,11 @@ const FIELDS = [
   ["monto", "Monto",                     h => /monto|importe|pesos|debito|consumo|valor|total/.test(h) && !/dolar|usd|u\$s/.test(h)],
   ["usd",   "Monto en dólares (opc.)",   h => /dolar|usd|u\$s/.test(h)],
   ["cur",   "Moneda (opc.)",             h => /moneda|divisa|currency/.test(h)],
-  ["user",  "Usuario (opc.)",            h => /^(usuario|pagador|paga|pago)$/.test(h)],
+  ["user",  "Usuario (opc.)",            h => /^(usuario|pagador|paga|pago|cargo|cargado por|responsable|persona|quien pago)$/.test(h)],
   ["tipo",  "Tipo (opc.)",               h => /^tipo$|clasificacion/.test(h)]
 ];
 
-let sheet = { headers: [], rows: [] }, items = [], skippedRows = 0, otherRows = 0, unknownUsers = new Set();
+let sheet = { headers: [], rows: [] }, items = [], skippedRows = 0, unknownUsers = new Set(), userAssign = {};
 
 function loadSheet(aoa) {
   // Busca la fila de encabezados (los resúmenes de tarjeta suelen tener títulos arriba)
@@ -464,7 +465,7 @@ function loadSheet(aoa) {
 const cell = (r, f) => { const i = $("map-" + f).value; return i === "" ? "" : r[Number(i)]; };
 
 function buildItems() {
-  items = []; skippedRows = 0; otherRows = 0; unknownUsers = new Set();
+  items = []; skippedRows = 0; unknownUsers = new Set();
   const seen = new Set(expenses.map(dupKey));
   const defCur = $("imp-currency").value, defKind = $("imp-kind").value, skip = $("skip-dups").checked;
   for (const r of sheet.rows) {
@@ -473,14 +474,14 @@ function buildItems() {
     if (!(amount > 0)) { const u = parseAmount(cell(r, "usd")); if (u > 0) { amount = u; currency = "USD"; } }
     if (!description || !(amount > 0)) { skippedRows++; continue; }
     const who = String(cell(r, "user")).trim();
+    let payer = me;
     if (who) {
-      const owner = members.find(m => norm(m.name) === norm(who));
-      if (!owner) { unknownUsers.add(who); continue; }
-      if (owner.user_id !== me) { otherRows++; continue; }
+      payer = userAssign[norm(who)];
+      if (!payer) { unknownUsers.add(who); continue; }      // nombre sin asignar a un usuario
     }
     const d = parseDate(cell(r, "fecha"));
     const it = {
-      description, amount, currency, date: d || today(), dateGuess: !d,
+      description, amount, currency, paid_by: payer, date: d || today(), dateGuess: !d,
       kind: $("map-tipo").value !== "" ? parseKind(cell(r, "tipo")) : defKind
     };
     const k = dupKey(it);
@@ -494,19 +495,18 @@ function renderImport() {
   const sel = items.filter(i => i.checked);
   const tot = {};
   for (const i of sel) tot[i.currency] = (tot[i.currency] || 0) + i.amount;
-  $("import-preview").textContent = items.length || otherRows || unknownUsers.size
+  $("import-preview").textContent = items.length || unknownUsers.size
     ? `${sel.length} de ${items.length} filas seleccionadas` +
       (sel.length ? " (" + Object.entries(tot).map(([c, v]) => money(v, c)).join(" + ") + ")" : "") +
       (skippedRows ? ` · ${skippedRows} filas sin concepto o monto válido omitidas` : "") +
-      (otherRows ? ` · ${otherRows} filas de otro usuario omitidas` : "") +
-      (unknownUsers.size ? ` · usuario no reconocido: ${[...unknownUsers].slice(0, 3).join(", ")}` : "")
+      (unknownUsers.size ? ` · filas omitidas por usuario sin asignar: ${[...unknownUsers].slice(0, 3).join(", ")}` : "")
     : "No encontré filas válidas. Revisá que Fecha, Concepto y Monto apunten a las columnas correctas.";
   $("import-list").innerHTML = items.map((it, i) => `
     <div class="item" style="padding:6px 0">
       <label style="display:flex; gap:8px; align-items:center; flex:1; min-width:0">
         <input type="checkbox" data-i="${i}" ${it.checked ? "checked" : ""} style="width:auto; margin:0">
         <span style="min-width:0">${esc(it.description)}${it.dup ? '<span class="tag dup">⚠ duplicado</span>' : ""}
-          <span class="meta" style="display:block">${it.date}${it.dateGuess ? " ⚠ sin fecha válida, se usa hoy" : ""}</span></span>
+          <span class="meta" style="display:block">${it.date} · pagó ${esc(nameOf(it.paid_by))}${it.dateGuess ? " ⚠ sin fecha válida, se usa hoy" : ""}</span></span>
       </label>
       <div style="text-align:right">
         <div class="amt">${money(it.amount, it.currency)}</div>
@@ -519,12 +519,40 @@ function renderImport() {
   $("btn-import").classList.toggle("hide", !sel.length);
 }
 
-function refreshImportPreview() { if (sheet.rows.length) { buildItems(); renderImport(); } }
-const rebuild = () => { if (sheet.rows.length) { buildItems(); renderImport(); } };
+function refreshImportPreview() { if (sheet.rows.length) { buildItems(); renderImport(); } }  // tras recargar datos
+function guessMember(value) {
+  const v = norm(value);
+  const eq = members.find(m => norm(m.name) === v);
+  if (eq) return eq.user_id;
+  const part = members.find(m => norm(m.name).includes(v) || v.includes(norm(m.name)) || norm(m.name).split(/\s+/)[0] === v.split(/\s+/)[0]);
+  return part ? part.user_id : "";
+}
+function syncUserMap() {
+  const col = $("map-user") ? $("map-user").value : "";
+  const box = $("usermap");
+  if (col === "") { userAssign = {}; box.classList.add("hide"); box.innerHTML = ""; return; }
+  const names = new Map();                                   // clave normalizada -> nombre tal cual aparece
+  for (const r of sheet.rows) { const v = String(r[Number(col)] ?? "").trim(); if (v && !names.has(norm(v))) names.set(norm(v), v); }
+  const next = {};
+  for (const [k, v] of names) next[k] = userAssign[k] !== undefined ? userAssign[k] : guessMember(v);
+  userAssign = next;
+  box.innerHTML = '<div class="meta">¿A qué usuario corresponde cada nombre del archivo?</div>' +
+    [...names].map(([k, v]) => `<div class="row" style="align-items:center"><span>${esc(v)}</span>
+      <select data-u="${esc(k)}"><option value="">— omitir estas filas —</option>
+        ${members.map(m => `<option value="${m.user_id}"${userAssign[k] === m.user_id ? " selected" : ""}>${esc(m.name)}</option>`).join("")}
+      </select></div>`).join("");
+  box.classList.remove("hide");
+}
+const rebuild = () => { if (sheet.rows.length) { syncUserMap(); buildItems(); renderImport(); } };
+$("usermap").onchange = ev => {
+  if (ev.target.dataset.u === undefined) return;
+  userAssign[ev.target.dataset.u] = ev.target.value;
+  buildItems(); renderImport();
+};
 
 $("file").onchange = async ev => {
-  sheet = { headers: [], rows: [] }; items = []; $("import-msg").textContent = "";
-  $("map").classList.add("hide"); $("import-list").innerHTML = ""; $("import-preview").textContent = ""; $("btn-import").classList.add("hide");
+  sheet = { headers: [], rows: [] }; items = []; userAssign = {}; $("import-msg").textContent = "";
+  $("usermap").classList.add("hide"); $("map").classList.add("hide"); $("import-list").innerHTML = ""; $("import-preview").textContent = ""; $("btn-import").classList.add("hide");
   const f = ev.target.files[0]; if (!f) return;
   try {
     const wb = XLSX.read(await f.arrayBuffer(), { type: "array" });
@@ -549,14 +577,14 @@ $("import-list").onchange = ev => {
 
 $("btn-import").onclick = async () => {
   const rows = items.filter(i => i.checked).map(i => ({
-    description: i.description, amount: i.amount, date: i.date, kind: i.kind, currency: i.currency, paid_by: me
+    description: i.description, amount: i.amount, date: i.date, kind: i.kind, currency: i.currency, paid_by: i.paid_by
   }));
   for (let i = 0; i < rows.length; i += 500) {
     const { error } = await sb.from("expenses").insert(rows.slice(i, i + 500));
     if (error) { $("import-msg").textContent = error.message; return; }
   }
-  sheet = { headers: [], rows: [] }; items = []; $("file").value = "";
-  $("map").classList.add("hide"); $("import-list").innerHTML = ""; $("btn-import").classList.add("hide");
+  sheet = { headers: [], rows: [] }; items = []; userAssign = {}; $("file").value = "";
+  $("usermap").classList.add("hide"); $("map").classList.add("hide"); $("import-list").innerHTML = ""; $("btn-import").classList.add("hide");
   await load();
   $("import-preview").textContent = `Se importaron ${rows.length} movimientos ✔`;
 };
