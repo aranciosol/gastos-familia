@@ -67,6 +67,10 @@
 
   <!-- APP -->
   <section id="app" class="hide">
+    <div class="card" style="padding:10px 16px; display:flex; justify-content:space-between; align-items:center; gap:8px">
+      <span id="whoami">👤 —</span>
+      <a id="link-logout">Salir</a>
+    </div>
     <div class="card balance">
       <div class="meta">Balance (todos los movimientos)</div>
       <div id="balance-text" class="big">—</div>
@@ -229,6 +233,8 @@ async function showApp(user) {
     return;
   }
   members = m; me = user.id;
+  const mine = m.find(x => x.user_id === me);
+  $("whoami").innerHTML = `👤 Sesión de <b>${esc(mine ? mine.name : "?")}</b> <span class="meta">(${esc(user.email || "")})</span>`;
   $("auth").classList.add("hide"); $("app").classList.remove("hide");
   $("date").value = today();
   $("f-who").innerHTML = `<option value="">Pagó cualquiera</option><option value="me">Pagué yo</option><option value="other">Pagó el otro</option>`;
@@ -510,7 +516,7 @@ $("btn-signup").onclick = async () => {
   else if (data.session) showApp(data.user);
   else $("auth-msg").textContent = "Revisá tu mail para confirmar la cuenta y después entrá.";
 };
-$("btn-logout").onclick = async () => { await sb.auth.signOut(); location.reload(); };
+$("btn-logout").onclick = $("link-logout").onclick = async () => { await sb.auth.signOut(); location.reload(); };
 
 init();
 </script>
