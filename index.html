@@ -151,7 +151,7 @@
           <option value="amount_desc">Monto: mayor primero</option>
         </select>
       </div>
-      <button id="btn-clear" class="ghost">Limpiar filtros</button>
+      <button id="btn-clear" class="ghost">Restablecer filtros (últimos 2 meses)</button>
       <div id="summary" class="meta" style="margin:8px 0"></div>
       <div id="list"></div>
     </div>
@@ -199,6 +199,9 @@ const money = (n, cur = "ARS") => {
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const norm = s => String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
 const today = () => new Date().toISOString().slice(0, 10);
+// Por defecto la lista muestra el mes actual y el anterior (desde el día 1 del mes pasado)
+const defaultFrom = () => { const d = new Date(); const f = new Date(d.getFullYear(), d.getMonth() - 1, 1);
+  return `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, "0")}-01`; };
 const dupKey = e => `${e.date}|${Number(e.amount).toFixed(2)}|${e.currency || "ARS"}|${norm(e.description)}`;
 
 let me = null, members = [], expenses = [], editingId = null;
@@ -249,6 +252,7 @@ async function showApp(user) {
   $("whoami").innerHTML = `👤 Sesión de <b>${esc(mine ? mine.name : "?")}</b> <span class="meta">(${esc(user.email || "")})</span>`;
   $("auth").classList.add("hide"); $("app").classList.remove("hide");
   $("date").value = today();
+  $("f-from").value = defaultFrom();
   $("f-who").innerHTML = `<option value="">Pagó cualquiera</option><option value="me">Pagué yo</option><option value="other">Pagó el otro</option>`;
   await load();
 }
@@ -318,8 +322,10 @@ function render() {
   // Resumen de lo filtrado
   const tot = {};
   for (const e of list) tot[e.currency] = (tot[e.currency] || 0) + e.amount;
-  $("summary").textContent = `${list.length} movimientos` +
-    (list.length ? " · Total: " + Object.entries(tot).map(([c, v]) => money(v, c)).join(" + ") : "");
+  const older = from ? expenses.filter(e => e.date < from).length : 0;
+  $("summary").innerHTML = `${list.length} movimientos` +
+    (list.length ? " · Total: " + Object.entries(tot).map(([c, v]) => esc(money(v, c))).join(" + ") : "") +
+    (older ? `<br>${older} movimientos anteriores al ${esc(from)} no se muestran · <a id="show-all">ver todos</a>` : "");
 
   $("list").innerHTML = list.map(e => `
     <div class="item">
@@ -334,9 +340,11 @@ function render() {
 
 ["q", "f-from", "f-to", "f-kind", "f-who", "f-cur", "f-sort"].forEach(id => $(id).addEventListener("input", render));
 $("btn-clear").onclick = () => {
-  ["q", "f-from", "f-to", "f-kind", "f-who", "f-cur"].forEach(id => $(id).value = "");
+  ["q", "f-to", "f-kind", "f-who", "f-cur"].forEach(id => $(id).value = "");
+  $("f-from").value = defaultFrom();                       // vuelve a los últimos dos meses
   $("f-sort").value = "date_desc"; render();
 };
+$("summary").onclick = ev => { if (ev.target.id === "show-all") { $("f-from").value = ""; render(); } };
 
 // ---------- Alta ----------
 async function addExpense(kind, description, amount, date, currency) {
